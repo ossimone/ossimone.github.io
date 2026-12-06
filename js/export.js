@@ -45,9 +45,19 @@ export async function buildPdf() {
           }
         }
 
+        const meta = (entry && (entry._lastFontMeta || null)) || {};
+        const isBold = !!(meta.bold || (key && /bold/i.test(key)));
+        const isItalic = !!(meta.italic || (key && /italic/i.test(key)));
+        const cat = meta.cat || meta.category || ((key && /serif/i.test(key)) ? 'serif' : (key && /mono/i.test(key)) ? 'mono' : 'sans');
+        const styleKey = cat === 'serif'
+          ? (isBold ? 'sys:serif-bold' : isItalic ? 'sys:serif-italic' : 'sys:serif')
+          : cat === 'mono'
+            ? (isBold ? 'sys:mono-bold' : 'sys:mono')
+            : (isBold ? 'sys:sans-bold' : isItalic ? 'sys:sans-italic' : 'sys:sans');
         const candidateKeys = [
-          key && key.startsWith('sys:') ? key : 'sys:sans',
+          key && key.startsWith('sys:') ? key : styleKey,
           'sys:dejavu',
+          'sys:sans-bold',
           'sys:sans',
         ];
         const triedFiles = new Set();
@@ -170,8 +180,19 @@ export async function buildPdf() {
                 lineHeight: size * 1.2,
               };
               if (op.textDir) runOpts.rotate = degrees(op.textDir);
-              page.drawText(runText, runOpts);
-              const adv = useFont.widthOfTextAtSize(runText, size);
+              let drawnFont = useFont;
+              try {
+                page.drawText(runText, runOpts);
+              } catch {
+                const fbFont = await outFont(run.bold ? 'sys:sans-bold' : 'sys:dejavu', entry) || await outFont('sys:sans', entry);
+                if (fbFont) {
+                  drawnFont = fbFont;
+                  page.drawText(runText, { ...runOpts, font: fbFont });
+                } else {
+                  throw new Error('Yedek yazı tipi bulunamadı');
+                }
+              }
+              const adv = drawnFont.widthOfTextAtSize(runText, size);
               curX += adv * cosD;
               curY += adv * sinD;
             } catch (err) {
@@ -195,7 +216,13 @@ export async function buildPdf() {
             lineHeight: Math.max(1, op.fontSize) * 1.2,
           };
           if (op.textDir) opts.rotate = degrees(op.textDir);
-          page.drawText(textOut, opts);
+          try {
+            page.drawText(textOut, opts);
+          } catch {
+            const fbFont = await outFont(op.bold ? 'sys:sans-bold' : 'sys:dejavu', entry) || await outFont('sys:sans', entry);
+            if (!fbFont) throw new Error('Yedek yazı tipi bulunamadı');
+            page.drawText(textOut, { ...opts, font: fbFont });
+          }
         } catch (err) {
           warnings.push('Metin yazılamadı: ' + (err.message || err));
         }
