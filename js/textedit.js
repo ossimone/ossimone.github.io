@@ -1283,9 +1283,22 @@ function layoutTextOp(t, text, color, runs, needsEmbToast) {
   const userDir = t.textDir || 0;
   const cssAngle = (viewRot + (360 - (userDir || 0))) % 360;
   const availW = Math.max(4, availableWidth(t));
-  const fontSize = binaryFitShrink(runs, text, t.baseFontSize, availW);
+  let fontSize = binaryFitShrink(runs, text, t.baseFontSize, availW);
+  let lines = wrapText(text, runs || [], fontSize, availW);
+  if (!String(text).includes('\n') && lines.length > 1) {
+    const singleLineShrink = binaryFitShrink(
+      runs,
+      String(text).replace(/\s+/g, ' ').trim(),
+      fontSize,
+      availW * 1.15
+    );
+    const candidateLines = wrapText(text, runs || [], singleLineShrink, availW * 1.15);
+    if (candidateLines.length === 1) {
+      fontSize = singleLineShrink;
+      lines = candidateLines;
+    }
+  }
   const lineHeight = lineHeightFor(fontSize);
-  const lines = wrapText(text, runs || [], fontSize, availW);
   const lineCount = Math.max(1, lines.length);
   const newBottom = t.baselineY - (lineCount - 1) * lineHeight - fontSize * 0.25;
   const rect = [t.rect[0], Math.min(t.rect[1], newBottom), t.rect[2], t.rect[3]];
