@@ -915,8 +915,8 @@ export async function openTextEditor(box, pdfPoint, selection = null) {
 
 function openFloatingEditor(t) {
   // Sade inline editor: ek pencere/menü/boyut kutusu açmadan doğrudan metin alanına odaklan
-  const morePanel = document.getElementById('teMore');
-  if (morePanel) morePanel.hidden = true;
+  const __morePanel = document.getElementById('teMore');
+  if (__morePanel) __morePanel.hidden = true;
   if (dom.editModal) dom.editModal.hidden = true;
   const viewRot = view.viewport ? view.viewport.rotation : 0;
   const userDir = t.textDir || 0;
