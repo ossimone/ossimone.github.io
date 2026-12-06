@@ -19,10 +19,7 @@ https://ossimone.github.io/
 2. "PDF Aç" ile bir dosya seçin
 3. iPhone/iPad: Safari → Paylaş → **Ana Ekrana Ekle** ile uygulama ikonu oluşturun
 
-## Yerel çalıştırma
-```
-python3 -m http.server 8765
-```
+## Yerel Çalıştırma
 Ardından https://ossimone.github.io/ adresini açın.
 
 ## Teknolojiler
