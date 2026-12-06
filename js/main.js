@@ -6,13 +6,114 @@ import {
 } from './core.js';
 import { pdfjsLib, renderCurrent, resetView, updateChrome, textBoxes } from './render.js';
 import { initTools, clearSelection } from './tools.js';
-import { openTextEditor } from './textedit.js';
-import { initTextEdit, drawTextPreviews, hideTextSelection, closeInlineEdit } from './textedit.js';
+import {
+  openTextEditor, initTextEdit, drawTextPreviews, hideTextSelection, closeInlineEdit,
+  beginTextSelection, extendTextSelection, selectWordAt, selectParagraphAt,
+  clearTextSelection, hasTextSelection, openTextEditorFromSelection,
+} from './textedit.js';
 import { initOrganizer, refreshThumbs, goTo, rotateCurrent, deleteCurrent } from './organizer.js';
 import { invalidateFontCache, getPageFonts } from './fonts.js';
 import { buildPdf } from './export.js';
 
 let opening = false;
+let textPointer = null;
+let lastTextClick = { time: 0, x: 0, y: 0, count: 0 };
+let wordOpenTimer = 0;
+
+function pagePoint(e) {
+  const r = dom.pageWrap.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+function cancelWordOpen() {
+  if (!wordOpenTimer) return;
+  clearTimeout(wordOpenTimer);
+  wordOpenTimer = 0;
+}
+
+function openSelectionEditor() {
+  openTextEditorFromSelection().then((opened) => {
+    if (!opened) toast('Seçilen metin düzenlenemedi.');
+  }).catch(err => {
+    console.error(err);
+    toast('Metin düzenleyici açılamadı.');
+  });
+}
+
+function wireTextSelection() {
+  const wrap = dom.pageWrap;
+
+  wrap.addEventListener('pointerdown', (e) => {
+    if (state.tool !== 'select') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target;
+    if (target && target.closest && target.closest('.op-handle,.hit,.noteTag,.modal,.inline-editor')) return;
+    if (state.editTarget) return;
+
+    const p = pagePoint(e);
+    if (!beginTextSelection(p.x, p.y)) {
+      cancelWordOpen();
+      clearTextSelection();
+      return;
+    }
+    cancelWordOpen();
+    const now = performance.now();
+    const near = Math.hypot(p.x - lastTextClick.x, p.y - lastTextClick.y) < 8;
+    const count = now - lastTextClick.time < 380 && near ? lastTextClick.count + 1 : 1;
+    lastTextClick = { time: now, x: p.x, y: p.y, count };
+    textPointer = {
+      pointerId: e.pointerId, startX: p.x, startY: p.y, x: p.x, y: p.y,
+      moved: false, count,
+    };
+    try { document.documentElement.setPointerCapture(e.pointerId); } catch { /* yoksay */ }
+    dom.pageWrap.style.touchAction = 'none';
+  });
+
+  document.addEventListener('pointermove', (e) => {
+    if (!textPointer || e.pointerId !== textPointer.pointerId) return;
+    const p = pagePoint(e);
+    textPointer.x = p.x;
+    textPointer.y = p.y;
+    if (!textPointer.moved && Math.hypot(p.x - textPointer.startX, p.y - textPointer.startY) > 3) {
+      textPointer.moved = true;
+    }
+    if (!textPointer.moved) return;
+    e.preventDefault();
+    extendTextSelection(p.x, p.y);
+  }, { passive: false });
+
+  document.addEventListener('pointerup', (e) => {
+    if (!textPointer || e.pointerId !== textPointer.pointerId) return;
+    const pointer = textPointer;
+    textPointer = null;
+    try { document.documentElement.releasePointerCapture(e.pointerId); } catch { /* yoksay */ }
+    dom.pageWrap.style.touchAction = 'pan-x pan-y';
+    const p = pagePoint(e);
+    if (pointer.moved) return;
+    if (pointer.count >= 3) {
+      cancelWordOpen();
+      if (selectParagraphAt(p.x, p.y)) openSelectionEditor();
+      return;
+    }
+    if (pointer.count === 2) {
+      cancelWordOpen();
+      wordOpenTimer = setTimeout(() => {
+        wordOpenTimer = 0;
+        if (selectWordAt(p.x, p.y)) openSelectionEditor();
+      }, 300);
+      return;
+    }
+    clearTextSelection();
+  });
+
+  document.addEventListener('pointercancel', (e) => {
+    if (!textPointer || e.pointerId !== textPointer.pointerId) return;
+    textPointer = null;
+    cancelWordOpen();
+    try { document.documentElement.releasePointerCapture(e.pointerId); } catch { /* yoksay */ }
+    dom.pageWrap.style.touchAction = 'pan-x pan-y';
+  });
+}
 
 function setTool(tool) {
   // Araç değişimi metin düzenlemesini otomatik uygular
@@ -25,6 +126,7 @@ function setTool(tool) {
     b.classList.toggle('active', b.dataset.tool === tool);
   });
   clearSelection();
+  clearTextSelection();
   hideTextSelection();
   const draw = tool === 'pen' || tool === 'highlight' || tool === 'rect';
   dom.pageWrap.style.touchAction = draw ? 'none' : 'pan-x pan-y';
@@ -248,7 +350,10 @@ function wireUI() {
     if (modalOpen) return;
     const tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    if (e.key === 'Enter' && state.tool === 'select' && hasTextSelection()) {
+      e.preventDefault();
+      openSelectionEditor();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       openSaveDialog();
     } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
@@ -304,6 +409,7 @@ async function init() {
   initOrganizer();
   wireModals();
   wireUI();
+  wireTextSelection();
   setTool('select');
   dom.btnFit.textContent = state.fitMode === 'page' ? 'Genişliğe sığdır' : 'Sayfayı sığdır';
   updateChrome();

@@ -1,0 +1,22 @@
+{
+  "name": "pdfstudio",
+  "version": "1.0.0",
+  "description": "Kendi bilgisayarında ve iPhone'unda çalışan, kurulum gerektirmeyen PDF uygulaması. Dosyalar hiçbir sunucuya yüklenmez; tarayıcının içinde işlenir.",
+  "main": "sw.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "e2e:test": "node /Users/osmanguven/PDFStudio/test/e2e/playwright-test.mjs",
+    "install:playwright": "npm install playwright-core"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "playwright": "^1.65.1"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}

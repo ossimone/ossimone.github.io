@@ -5,7 +5,7 @@ import {
   hexToRgb, rgbCss, uid, currentEntry,
 } from './core.js';
 import {
-  view, cssRectFromPdf, pdfToCss, groupLine, lineText, groupRect,
+  view, cssRectFromPdf, pdfToCss, groupLine, lineText, groupRect, textBoxes,
 } from './render.js';
 import {
   getPageFonts, resolveFont, fontOptions, fontLabelFor, getSysFont,
@@ -14,13 +14,23 @@ import {
 import { wrapText, lineHeightFor, rectForLines } from './textlayout.js';
 
 export function initTextEdit() {
-  on('page:rendered', () => drawTextPreviews());
+  on('page:rendered', () => {
+    selectionModel = null;
+    clearTextSelection();
+    drawTextPreviews();
+  });
   // Elle punto girilince: temel puntoyu güncelle, sığdır'ı kapat
   dom.editSize.addEventListener('input', () => {
     const t = state.editTarget;
     if (!t) return;
-    const v = parseFloat(dom.editSize.value);
-    if (Number.isFinite(v) && v > 0) {
+    let raw = dom.editSize.value;
+    raw = raw.replace(',', '.').replace(/\s+/g, '');
+    raw = raw.replace(/[^\d.]/g, '');
+    if (raw.match(/\d*\.\d*/)) {
+      raw = raw.replace(/\.\d+/, m => m.replace(/\.(\d).*/, '.$1'));
+    }
+    const v = parseFloat(raw);
+    if (Number.isFinite(v) && v > 0 && v <= 400) {
       t.baseFontSize = clamp(v, 2, 400);
       dom.editFit.checked = false;
       updateHint();
@@ -44,6 +54,12 @@ export function initTextEdit() {
   dom.editApply.addEventListener('click', () => { Promise.resolve(applyEdit(false)).catch(err => console.error(err)); });
   dom.editCoverOnly.addEventListener('click', () => applyEdit(true));
   dom.editRevert.addEventListener('click', revertEdit);
+  dom.editClear.addEventListener('click', function() {
+    dom.editText.value = '';
+    dom.editFit.checked = true;
+    rebuildLiveOp();
+    updateHint();
+  });
   dom.editFont.addEventListener('change', () => { updateHint(); syncInlineFromSelection(); rebuildLiveOp(); });
   dom.editSize.addEventListener('input', () => { updateHint(); syncInlineFromSelection(); rebuildLiveOp(); });
   dom.editColor.addEventListener('input', () => { syncInlineFromSelection(); rebuildLiveOp(); });
@@ -65,6 +81,311 @@ export function initTextEdit() {
     e.stopPropagation();
     Promise.resolve(commitInlineEdit()).catch(err => console.error(err));
   }, true);
+}
+
+/* ---------- kelime / paragraf metin seçimi ---------- */
+
+let selectionModel = null;
+
+function htmlWithInlineTags(value) {
+  const tags = [];
+  let out = String(value).replace(/<\/?(?:b|strong)\b[^>]*>/gi, (tag) => {
+    tags.push(tag);
+    return `\u0000${tags.length - 1}\u0000`;
+  });
+  out = out.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return out.replace(/\u0000(\d+)\u0000/g, (_, i) => tags[Number(i)]);
+}
+
+function buildSelectionModel(entry) {
+  if (selectionModel && selectionModel.entry === entry) return selectionModel;
+  const boxes = textBoxes.filter(b => b && !b.empty && !b.rotated && typeof b.str === 'string' && b.str.trim());
+  if (!boxes.length) { selectionModel = null; return null; }
+  boxes.sort((a, b) => b.baseline - a.baseline || a.pdf[0] - b.pdf[0]);
+
+  const lines = [];
+  for (const box of boxes) {
+    let line = lines[lines.length - 1];
+    if (line) {
+      const tol = Math.max(1, Math.min(line.fontSize, box.fontSize) * 0.45);
+      if (Math.abs(line.baseline - box.baseline) > tol) line = null;
+    }
+    if (!line) {
+      line = { boxes: [], baseline: box.baseline, fontSize: box.fontSize };
+      lines.push(line);
+    }
+    line.boxes.push(box);
+    line.fontSize = Math.max(line.fontSize, box.fontSize);
+  }
+
+  for (const line of lines) {
+    line.boxes.sort((a, b) => a.pdf[0] - b.pdf[0]);
+    let text = '';
+    let prev = null;
+    const segments = [];
+    for (const box of line.boxes) {
+      if (prev) {
+        const gap = box.pdf[0] - prev.pdf[2];
+        const fs = Math.min(box.fontSize, prev.fontSize);
+        if (gap > Math.max(0.8, fs * 0.22) && !/\s$/.test(text) && !/^\s/.test(box.str)) text += ' ';
+      }
+      const start = text.length;
+      text += box.str;
+      segments.push({ box, start, end: text.length, text: box.str });
+      prev = box;
+    }
+    line.text = text;
+    line.segments = segments;
+    line.cssTop = Math.min(...line.boxes.map(b => b.css[1]));
+    line.cssBottom = Math.max(...line.boxes.map(b => b.css[3]));
+    line.cssLeft = Math.min(...line.boxes.map(b => b.css[0]));
+    line.cssRight = Math.max(...line.boxes.map(b => b.css[2]));
+    line.x0 = Math.min(...line.boxes.map(b => b.pdf[0]));
+  }
+  lines.forEach((line, i) => { line.index = i; });
+
+  const gaps = [];
+  for (let i = 1; i < lines.length; i++) {
+    const gap = lines[i - 1].baseline - lines[i].baseline;
+    if (gap > 0) gaps.push(gap);
+  }
+  const sorted = gaps.slice().sort((a, b) => a - b);
+  const medianGap = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+  const paraThreshold = Math.max(medianGap * 1.45, lines[0].fontSize * 1.6);
+  let paragraph = 0;
+  lines[0].paragraph = paragraph;
+  for (let i = 1; i < lines.length; i++) {
+    const prev = lines[i - 1];
+    const cur = lines[i];
+    const gap = prev.baseline - cur.baseline;
+    const fs = Math.max(prev.fontSize, cur.fontSize);
+    const indent = Math.abs(cur.x0 - prev.x0);
+    const split = gap > paraThreshold
+      || Math.abs(cur.fontSize - prev.fontSize) > fs * 0.22
+      || (medianGap > 0 && gap > medianGap * 1.15 && indent > fs * 1.5);
+    if (split) paragraph++;
+    cur.paragraph = paragraph;
+  }
+
+  selectionModel = { entry, lines, medianGap };
+  return selectionModel;
+}
+
+function charIndexAtX(line, x) {
+  let best = 0;
+  let bestD = Infinity;
+  for (const seg of line.segments) {
+    const len = seg.text.length;
+    if (!len) continue;
+    const x0 = seg.box.css[0];
+    const x1 = seg.box.css[2];
+    if (x >= x0 && x <= x1) {
+      const ratio = (x - x0) / Math.max(0.01, x1 - x0);
+      return Math.min(seg.end, Math.max(seg.start, seg.start + Math.round(ratio * len)));
+    }
+    const d = x < x0 ? x0 - x : x - x1;
+    if (d < bestD) {
+      bestD = d;
+      best = x < x0 ? seg.start : seg.end;
+    }
+  }
+  return best;
+}
+
+function positionFromPoint(x, y, requireHit) {
+  if (!selectionModel) return null;
+  let line = null;
+  let bestD = Infinity;
+  for (const item of selectionModel.lines) {
+    const d = y < item.cssTop ? item.cssTop - y : y > item.cssBottom ? y - item.cssBottom : 0;
+    if (d < bestD) { bestD = d; line = item; }
+  }
+  if (!line) return null;
+  if (requireHit) {
+    if (bestD > 4) return null;
+    if (x < line.cssLeft - 8 || x > line.cssRight + 8) return null;
+  }
+  return { line: line.index, char: charIndexAtX(line, x) };
+}
+
+function wordRangeAt(line, index) {
+  let best = null;
+  let bestD = Infinity;
+  for (const match of line.text.matchAll(/\S+/g)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (index >= start && index < end) return { start, end };
+    const d = index < start ? start - index : index - end;
+    if (d < bestD) { bestD = d; best = { start, end }; }
+  }
+  return best;
+}
+
+function rangeForLines(start, end) {
+  const lines = selectionModel.lines;
+  let a = { line: start.line, char: start.char };
+  let b = { line: end.line, char: end.char };
+  if (a.line > b.line || (a.line === b.line && a.char > b.char)) [a, b] = [b, a];
+  const parts = [];
+  const boxes = [];
+  for (let i = a.line; i <= b.line; i++) {
+    const line = lines[i];
+    const from = i === a.line ? clamp(a.char, 0, line.text.length) : 0;
+    const to = i === b.line ? clamp(b.char, 0, line.text.length) : line.text.length;
+    if (to > from) parts.push(line.text.slice(from, to));
+    for (const seg of line.segments) {
+      const s = Math.max(from, seg.start);
+      const e = Math.min(to, seg.end);
+      if (e <= s) continue;
+      const str = seg.text.slice(s - seg.start, e - seg.start);
+      if (!str.trim()) continue;
+      const box = seg.box;
+      const len = Math.max(1, seg.text.length);
+      const pw = box.pdf[2] - box.pdf[0];
+      const cw = box.css[2] - box.css[0];
+      const x0 = box.pdf[0] + pw * ((s - seg.start) / len);
+      const x1 = box.pdf[0] + pw * ((e - seg.start) / len);
+      const cx0 = box.css[0] + cw * ((s - seg.start) / len);
+      const cx1 = box.css[0] + cw * ((e - seg.start) / len);
+      boxes.push({
+        ...box,
+        str,
+        pdf: [x0, box.pdf[1], x1, box.pdf[3]],
+        css: [cx0, box.css[1], cx1, box.css[3]],
+        x: x0,
+        width: x1 - x0,
+      });
+    }
+  }
+  let text = parts.join('\n').replace(/^[ \t]+/, '').replace(/[ \t]+$/, '');
+  return { start: a, end: b, text, boxes };
+}
+
+function setSelection(mode, start, end) {
+  if (!selectionModel) return false;
+  const range = rangeForLines(start, end);
+  const entry = selectionModel.entry;
+  if (!range.boxes.length) {
+    state.selectionState = { entry, mode, start: range.start, end: range.end, text: '', html: '', boxes: [], rect: null, fontSize: 0 };
+    drawTextSelection();
+    return false;
+  }
+  const rect = groupRect(range.boxes);
+  state.selectionState = {
+    entry,
+    mode,
+    start: range.start,
+    end: range.end,
+    text: range.text,
+    html: htmlWithInlineTags(range.text),
+    boxes: range.boxes,
+    rect,
+    fontSize: Math.max(...range.boxes.map(b => b.fontSize)),
+  };
+  drawTextSelection();
+  emit('textselection:changed', { selection: state.selectionState });
+  return true;
+}
+
+export function beginTextSelection(x, y) {
+  const entry = state.pages[state.index];
+  if (!entry || !view.viewport || state.tool !== 'select') return false;
+  const model = buildSelectionModel(entry);
+  if (!model) return false;
+  const pos = positionFromPoint(x, y, true);
+  if (!pos) return false;
+  state.selectionState = { entry, mode: 'range', start: pos, end: pos, text: '', html: '', boxes: [], rect: null, fontSize: 0 };
+  drawTextSelection();
+  return true;
+}
+
+export function extendTextSelection(x, y) {
+  const sel = state.selectionState;
+  if (!sel || sel.mode !== 'range' || !selectionModel) return false;
+  const pos = positionFromPoint(x, y, false);
+  if (!pos) return false;
+  setSelection('range', sel.start, pos);
+  return true;
+}
+
+export function selectWordAt(x, y) {
+  const entry = state.pages[state.index];
+  if (!entry || state.tool !== 'select') return false;
+  const model = buildSelectionModel(entry);
+  if (!model) return false;
+  const pos = positionFromPoint(x, y, true);
+  if (!pos) return false;
+  const range = wordRangeAt(model.lines[pos.line], pos.char);
+  if (!range) return false;
+  return setSelection('word', { line: pos.line, char: range.start }, { line: pos.line, char: range.end });
+}
+
+export function selectParagraphAt(x, y) {
+  const entry = state.pages[state.index];
+  if (!entry || state.tool !== 'select') return false;
+  const model = buildSelectionModel(entry);
+  if (!model) return false;
+  const pos = positionFromPoint(x, y, true);
+  if (!pos) return false;
+  const paragraph = model.lines[pos.line].paragraph;
+  let first = pos.line;
+  let last = pos.line;
+  while (first > 0 && model.lines[first - 1].paragraph === paragraph) first--;
+  while (last < model.lines.length - 1 && model.lines[last + 1].paragraph === paragraph) last++;
+  return setSelection('paragraph', { line: first, char: 0 }, { line: last, char: model.lines[last].text.length });
+}
+
+export function clearTextSelection() {
+  state.selectionState = null;
+  const layer = dom.selLayer && dom.selLayer.querySelector('[data-text-selection]');
+  if (layer) layer.textContent = '';
+}
+
+export function hasTextSelection() {
+  return !!(state.selectionState && state.selectionState.text);
+}
+
+function drawTextSelection() {
+  const root = dom.selLayer;
+  if (!root) return;
+  let layer = root.querySelector('[data-text-selection]');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.dataset.textSelection = '1';
+    layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:3';
+    root.appendChild(layer);
+  }
+  layer.textContent = '';
+  const sel = state.selectionState;
+  if (!sel || !sel.boxes || !sel.boxes.length || sel.entry !== state.pages[state.index] || state.tool !== 'select') return;
+  const frag = document.createDocumentFragment();
+  for (const box of sel.boxes) {
+    const el = document.createElement('div');
+    el.style.cssText = 'position:absolute;background:rgba(47,109,246,.24);border-radius:2px;pointer-events:none';
+    el.style.left = box.css[0].toFixed(2) + 'px';
+    el.style.top = box.css[1].toFixed(2) + 'px';
+    el.style.width = Math.max(1, box.css[2] - box.css[0]).toFixed(2) + 'px';
+    el.style.height = Math.max(1, box.css[3] - box.css[1]).toFixed(2) + 'px';
+    frag.appendChild(el);
+  }
+  layer.appendChild(frag);
+}
+
+export async function openTextEditorFromSelection() {
+  const sel = state.selectionState;
+  const entry = state.pages[state.index];
+  if (!sel || !sel.text || !sel.boxes.length || sel.entry !== entry || state.tool !== 'select') return false;
+  const payload = {
+    boxes: sel.boxes.map(b => ({ ...b, pdf: b.pdf.slice(), css: b.css.slice() })),
+    rect: sel.rect.slice(),
+    text: sel.text,
+    fontSize: sel.fontSize,
+    srcRects: sel.boxes.map(b => b.pdf.slice()),
+    multiLine: sel.text.includes('\n'),
+  };
+  const opened = await openTextEditor(sel.boxes[0], null, payload);
+  if (opened) clearTextSelection();
+  return opened;
 }
 
 export function cancelInlineEdit() {
@@ -155,6 +476,8 @@ function rebuildLiveOp() {
   op.angle = fin.cssAngle;
   op.textDir = userDir || 0;
   op.cover = true;
+  op.redact = true;
+  op.srcRects = t.srcRects;
   op.baseFontSize = t.baseFontSize;
   op.overflow = fin.overflow;
   op.runs = runs.map(r => ({ text: r.text, fontKey: r.fontKey, bold: r.bold, italic: r.italic, cat: r.cat, fontCss: r.fontCss }));
@@ -448,18 +771,26 @@ function buildRunsFor(newText, runsSource, defaultStyle) {
   return { runs, score };
 }
 
-export async function openTextEditor(box, pdfPoint) {
+export async function openTextEditor(box, pdfPoint, selection = null) {
   const entry = currentEntry();
   if (!entry || !view.viewport) return false;
 
   // Düzenleme sırasında seçim çerçevesi görünmesin
   state.selectedTextOp = null;
 
-  const existing = pdfPoint ? opAtPoint(entry, pdfPoint[0], pdfPoint[1]) : null;
+  const existing = (!selection && pdfPoint) ? opAtPoint(entry, pdfPoint[0], pdfPoint[1]) : null;
   let boxes = [];
   let rect, text, fontSize, baselineX, baselineY, style = {};
 
-  if (existing) {
+  if (selection) {
+    boxes = selection.boxes;
+    rect = selection.rect.slice();
+    text = selection.text;
+    fontSize = selection.fontSize || Math.max(...boxes.map(b => b.fontSize));
+    baselineX = boxes[0].x !== undefined ? boxes[0].x : boxes[0].pdf[0];
+    baselineY = boxes[0].baseline;
+    style = boxes[0].style || {};
+  } else if (existing) {
     rect = existing.rect.slice();
     text = existing.text || '';
     fontSize = existing.fontSize;
@@ -476,6 +807,15 @@ export async function openTextEditor(box, pdfPoint) {
     baselineY = boxes[0].baseline;
     style = box.style || {};
   }
+
+  // Redaksiyon için kaynak kutular: çıkarılacak gerçek metnin yerleşimi
+  const srcRects = selection
+    ? selection.srcRects.map(r => r.slice())
+    : existing
+      ? (Array.isArray(existing.srcRects) && existing.srcRects.length
+          ? existing.srcRects.map(r => r.slice())
+          : (existing.rect ? [existing.rect.slice()] : []))
+      : boxes.map(b => b.pdf.slice());
 
   const fonts = await getPageFonts(entry);
   // Aşama A: canlı düzenleme — tüm font çözümlemeleri bir kez önceden yapılır (senkron rebuild için)
@@ -545,7 +885,7 @@ export async function openTextEditor(box, pdfPoint) {
 
   const sample = existing ? { bg: existing.bg, fg: existing.color } : sampleColors(cssRectFromPdf(rect));
   let runsSource = null;
-  if (!existing && boxes.length) runsSource = buildStyleMap(boxes, fonts);
+  if (!existing && boxes.length && !(selection && selection.multiLine)) runsSource = buildStyleMap(boxes, fonts);
 
   dom.editText.value = text;
   dom.editText.rows = Math.min(6, Math.max(2, text.split('\n').length));
@@ -557,6 +897,7 @@ export async function openTextEditor(box, pdfPoint) {
   state.editTarget = {
     entry, rect, boxes, fontSize: baseFontSize, baselineX, baselineY, fonts,
     bg: sample.bg, area, existingId: existing ? existing.id : null,
+    srcRects,
     defaultKey: key, want, fallbackKey, runsSource,
     baseFontSize,
     warnedMissing: false,
@@ -814,6 +1155,8 @@ async function applyEditRuns() {
     angle: fin.cssAngle,
     textDir: userDir || 0,
     cover: true,
+    redact: !!(t.existingId || (Array.isArray(t.srcRects) && t.srcRects.length)),
+    srcRects: t.srcRects,
     baseFontSize: t.baseFontSize,
     overflow: fin.overflow,
     // lines ve runs içindeki fk (fontkit nesnesi) saklamaya girmemeli
@@ -821,7 +1164,21 @@ async function applyEditRuns() {
     runs: runs.map(r => ({ text: r.text, fontKey: r.fontKey, bold: r.bold, italic: r.italic, cat: r.cat, fontCss: r.fontCss })),
   };
 
-  entry.textOps = (entry.textOps || []).filter(o => o.id !== t.existingId && !intersects(o.rect, op.rect));
+  const prevOps = entry.textOps || [];
+  const droppedRects = [];
+  for (const o of prevOps) {
+    if (o.id !== t.existingId && intersects(o.rect, op.rect)) {
+      if (o.redact) {
+        if (Array.isArray(o.rect)) droppedRects.push(o.rect);
+        for (const sr of o.srcRects || []) if (Array.isArray(sr)) droppedRects.push(sr);
+      }
+    }
+  }
+  if (droppedRects.length) {
+    op.srcRects = [...(Array.isArray(op.srcRects) ? op.srcRects : []), ...droppedRects];
+    op.redact = true;
+  }
+  entry.textOps = prevOps.filter(o => o.id !== t.existingId && !intersects(o.rect, op.rect));
   entry.textOps.push(op);
   setDirty();
   closeFloating();
@@ -885,11 +1242,27 @@ async function applyEditLegacy(coverOnly) {
     angle: fin.cssAngle,
     textDir: userDir || 0,
     cover: true,
+    redact: !!(t.existingId || (Array.isArray(t.srcRects) && t.srcRects.length)),
+    srcRects: t.srcRects,
     baseFontSize: t.baseFontSize,
     overflow: fin.overflow,
   };
 
-  entry.textOps = (entry.textOps || []).filter(o => o.id !== t.existingId && !intersects(o.rect, op.rect));
+  const prevOps = entry.textOps || [];
+  const droppedRects = [];
+  for (const o of prevOps) {
+    if (o.id !== t.existingId && intersects(o.rect, op.rect)) {
+      if (o.redact) {
+        if (Array.isArray(o.rect)) droppedRects.push(o.rect);
+        for (const sr of o.srcRects || []) if (Array.isArray(sr)) droppedRects.push(sr);
+      }
+    }
+  }
+  if (droppedRects.length) {
+    op.srcRects = [...(Array.isArray(op.srcRects) ? op.srcRects : []), ...droppedRects];
+    op.redact = true;
+  }
+  entry.textOps = prevOps.filter(o => o.id !== t.existingId && !intersects(o.rect, op.rect));
   entry.textOps.push(op);
   setDirty();
   closeFloating();

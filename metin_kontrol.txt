@@ -1,0 +1,6 @@
+=== test.pdf dosyası kontrolü ===
+Değiştirilecek metinler:
+1. AHMET KORHAN KÖSE → HAKKI DİLOĞVALI
+2. Danışmanlık hizmeti → Yazılım geliştirme
+
+test.pdf dosyasını tarayıcıda açmışınız. Yukarıdaki metinleri arayın ve düzenleyin.

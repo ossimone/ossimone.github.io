@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><body><pre id="out">bos</pre>
+<script src="../vendor/pdf-lib.min.js"></script>
+<script type="module">
+import * as pdfjsLib from '../vendor/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = '../vendor/pdf.worker.min.mjs';
+const out = [];
+function log(s){ out.push(s); document.getElementById('out').textContent = out.join('\n'); }
+log('basla');
+window.addEventListener('error', e => log('ERR ' + e.message));
+window.addEventListener('unhandledrejection', e => log('REJ ' + (e.reason && e.reason.message)));
+try {
+  const P = window.PDFLib;
+  const doc = await P.PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const f = await doc.embedFont(P.StandardFonts.Helvetica);
+  page.drawText('MERHABA TEST', { x: 50, y: 200, size: 14, font: f });
+  const bytes = await doc.save();
+  log('pdf olusturuldu: ' + bytes.length);
+  const pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const p = await pdf.getPage(1);
+  const tc = await p.getTextContent();
+  log('metin: ' + tc.items.map(i => i.str).join('|'));
+} catch (e) { log('HATA ' + (e && e.stack || e)); }
+</script>

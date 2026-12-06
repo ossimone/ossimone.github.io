@@ -10,6 +10,7 @@ export const state = {
   dirty: false,
   selectedAnnot: null,
   selectedTextOp: null, // metin kutusu seçimi (op id)
+  selectionState: null, // kelime/paragraf metin seçimi
   noteTarget: null,   // {mode, pageEntry, point}
   editTarget: null,
 };
@@ -69,6 +70,7 @@ export const dom = {
   editApply: document.getElementById('editApply'),
   editCoverOnly: document.getElementById('editCoverOnly'),
   editRevert: document.getElementById('editRevert'),
+  editClear: document.getElementById('editClear'),
   modalNote: document.getElementById('modalNote'),
   noteTitle: document.getElementById('noteTitle'),
   noteText: document.getElementById('noteText'),

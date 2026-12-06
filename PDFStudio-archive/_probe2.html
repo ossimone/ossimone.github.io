@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><body><pre id="out">bos</pre>
+<script type="module">
+document.getElementById('out').textContent = 'modul calisti';
+const r = await import('../js/redact.js');
+document.getElementById('out').textContent += '\nimport ok: ' + Object.keys(r).join(',');
+</script>

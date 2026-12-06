@@ -2,6 +2,7 @@
 
 import { state, clamp, baseName, toast } from './core.js';
 import { getLibDoc, getPageFonts, getSysFont } from './fonts.js';
+import { redactPageContents } from './redact.js';
 
 const PDFLib = window.PDFLib;
 
@@ -28,21 +29,45 @@ export async function buildPdf() {
     if (fontCache.has(cacheKey)) return fontCache.get(cacheKey);
     const promise = (async () => {
       try {
-        let bytes = null;
         if (entry && key && key.startsWith('emb:')) {
           const fonts = await getPageFonts(entry);
           const f = fonts.find(x => x.resName === key.slice(4));
-          if (f && f.bytes) bytes = f.bytes;
+          if (f && f.bytes) {
+            try {
+              return await out.embedFont(f.bytes, { subset: true });
+            } catch {
+              try {
+                return await out.embedFont(f.bytes, { subset: false });
+              } catch {
+                // Gomulu font gomulemezse sistem TTF yazi tipine gec
+              }
+            }
+          }
         }
-        if (!bytes) {
-          const sys = await getSysFont(key && key.startsWith('sys:') ? key : 'sys:sans');
-          bytes = sys.bytes;
+
+        const candidateKeys = [
+          key && key.startsWith('sys:') ? key : 'sys:sans',
+          'sys:dejavu',
+          'sys:sans',
+        ];
+        const triedFiles = new Set();
+
+        for (const sysKey of candidateKeys) {
+          try {
+            const sys = await getSysFont(sysKey);
+            if (!sys || !sys.bytes || triedFiles.has(sys.file)) continue;
+            triedFiles.add(sys.file);
+            try {
+              return await out.embedFont(sys.bytes, { subset: true });
+            } catch {
+              return await out.embedFont(sys.bytes, { subset: false });
+            }
+          } catch {
+            // Siradaki TTF adayini dene
+          }
         }
-        try {
-          return await out.embedFont(bytes, { subset: true });
-        } catch {
-          try { return await out.embedFont(bytes, { subset: false }); } catch { return null; }
-        }
+
+        return null;
       } catch (err) {
         warnings.push(String(err && err.message || err));
         return null;
@@ -69,17 +94,45 @@ export async function buildPdf() {
     out.addPage(copied);
   }
 
+  // Gerçek redaksiyon: işaretlenen eski metinleri içerik akışından kaldır.
+  // (kapatma dikdörtgeni bu sonra çizilir; ikisi ayrı amaç)
+  for (let i = 0; i < state.pages.length; i++) {
+    const entry = state.pages[i];
+    const page = out.getPage(i);
+    const targets = [];
+    let wanted = 0;
+    for (const op of entry.textOps || []) {
+      if (!op.redact) continue;
+      wanted++;
+      if (Array.isArray(op.rect)) targets.push(op.rect);
+      for (const r of op.srcRects || []) if (Array.isArray(r)) targets.push(r);
+    }
+    if (!targets.length) continue;
+    try {
+      const res = redactPageContents(page, targets, 1.0);
+      if (res.error) warnings.push('Redaksiyon: ' + res.error);
+      else if (wanted && !res.removed) warnings.push('Redaksiyon: hedef metin içerik akışında bulunamadı (Form XObject içinde olabilir).');
+    } catch (err) {
+      warnings.push('Redaksiyon: ' + (err.message || err));
+    }
+  }
+
   // metin düzenlemeleri
   for (let i = 0; i < state.pages.length; i++) {
     const entry = state.pages[i];
     const page = out.getPage(i);
     for (const op of entry.textOps || []) {
       if (op.cover !== false) {
+        if (!Array.isArray(op.rect) || op.rect.length < 4) continue;
         const [x0, y0, x1, y1] = op.rect;
+        const bg = Array.isArray(op.bg) && op.bg.length >= 3 ? op.bg : [255, 255, 255];
         try {
           page.drawRectangle({
-            x: x0, y: y0, width: Math.max(0.2, x1 - x0), height: Math.max(0.2, y1 - y0),
-            color: rgb(op.bg[0] / 255, op.bg[1] / 255, op.bg[2] / 255),
+            x: Math.min(x0, x1),
+            y: Math.min(y0, y1),
+            width: Math.max(0.2, Math.abs(x1 - x0)),
+            height: Math.max(0.2, Math.abs(y1 - y0)),
+            color: rgb(bg[0] / 255, bg[1] / 255, bg[2] / 255),
             borderWidth: 0,
           });
         } catch (err) { warnings.push('Kapatma dikdörtgeni: ' + (err.message || err)); }
@@ -157,6 +210,7 @@ export async function buildPdf() {
     for (const a of entry.annots || []) {
       try {
         if (a.type === 'highlight' || a.type === 'rect') {
+          if (!Array.isArray(a.rect) || a.rect.length < 4) continue;
           const [x0, y0, x1, y1] = a.rect;
           const color = rgb(a.color[0] / 255, a.color[1] / 255, a.color[2] / 255);
           if (a.type === 'highlight') {

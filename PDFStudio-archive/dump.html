@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><title>dump</title></head><body><pre id="log"></pre>
+<iframe id="app" src="/?file=ornek/sozlesme.pdf" style="width:1200px;height:800px;border:0;position:absolute;left:-9999px"></iframe>
+<script type="module">
+const log = m => document.getElementById('log').textContent += m + '\n';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(fn, t = 30000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < t) { try { const v = fn(); if (v) return v; } catch {} await wait(120); }
+  throw new Error('timeout');
+}
+const frame = document.getElementById('app');
+const win = await waitFor(() => frame.contentWindow && frame.contentWindow.PDFStudio && frame.contentWindow);
+const P = win.PDFStudio;
+await waitFor(() => P.state.pages.length === 1 && P.texts().length > 2);
+await wait(400);
+for (const b of P.texts()) log(JSON.stringify(b.str) + ' | ' + b.fontName + ' | ' + b.pdf.map(v => v.toFixed(1)).join(','));
+document.title = 'TEST: READY';
+</script></body></html>

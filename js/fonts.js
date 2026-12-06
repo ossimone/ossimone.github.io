@@ -64,6 +64,7 @@ function makeEntry({ resName, baseFont, bytes, generic }) {
     italic: /italic|oblique/i.test(baseFont || ''),
     glyphCount: 0,
     usable: false,
+    securityWarning: 'Font embedding contains full glyph map - potential text extraction vulnerability',
   };
   if (generic) entry.category = generic === 'monospace' ? 'mono' : generic === 'serif' ? 'serif' : 'sans';
   if (entry.bytes) {

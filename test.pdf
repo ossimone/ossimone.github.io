@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Test PDF - Metin Değişikliği</title>
+    <link href="/app.css" rel="stylesheet">
+</head>
+<body>
+    <div id="main"></div>
+
+    <script src="/js/main.js"></script>
+    <script src="/js/fonts.js"></script>
+    <script src="/js/textedit.js"></script>
+    <script src="/js/export.js"></script>
+    <script src="/js/core.js"></script>
+    <script src="/js/redact.js"></script>
+    <script src="/js/organizer.js"></script>
+
+    <script>
+        // PDF Studio test dosyası yüklemek için gerekli kod
+        window.addEventListener('load', function() {
+            document.getElementById('main').innerHTML = `
+                <div style="max-width: 800px; margin: 20px auto;">
+                    <h1>PDF Metin Değişikliği Testi</h1>
+                    <p><strong>Amaç:</strong> PDF'deki "AHMET KORHAN KÖSE" ismini "HAKKI DİLOĞVALI" olarak değiştirme.</p>
+                    <p><strong>Kademeli İşlem:</strong></p>
+                    <ol>
+                        <li>PDF Studio uygulamasını aç</li>
+                        <li>test.pdf dosyasını yükle</li>
+                        <li>"AHMET KORHAN KÖSE" ismini seç ve "HAKKI DİLOĞVALI" olarak değiştir</li>
+                        <li>Dışa aktar (indir butonunu kullan)</li>
+                        <li>Kaydedilen PDF'i yeniden aç</li>
+                        <li>Değişikliğin gerçekleştiğini doğrula</li>
+                    </ol>
+                </div>
+            `;
+            
+            // PDF yüklendikten sonra bu kod çalışsın
+        });
+    </script>
+</body>
+</html>
