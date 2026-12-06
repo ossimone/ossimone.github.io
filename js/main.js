@@ -65,8 +65,17 @@ function wireTextSelection() {
       pointerId: e.pointerId, startX: p.x, startY: p.y, x: p.x, y: p.y,
       moved: false, count,
     };
+    if (e.pointerType === 'touch' && !e.isPrimary) {
+      textPointer = null;
+      dom.pageWrap.style.touchAction = 'pan-x pan-y pinch-zoom';
+      return;
+    }
     try { document.documentElement.setPointerCapture(e.pointerId); } catch { /* yoksay */ }
-    dom.pageWrap.style.touchAction = 'none';
+    dom.pageWrap.style.touchAction = e.pointerType === 'touch' ? 'pan-x pan-y pinch-zoom' : 'none';
+    if (dom.editText) {
+      dom.editText.readOnly = false;
+      dom.editText.disabled = false;
+    }
   });
 
   document.addEventListener('pointermove', (e) => {
@@ -87,11 +96,17 @@ function wireTextSelection() {
     const pointer = textPointer;
     textPointer = null;
     try { document.documentElement.releasePointerCapture(e.pointerId); } catch { /* yoksay */ }
-    dom.pageWrap.style.touchAction = 'pan-x pan-y';
+    dom.pageWrap.style.touchAction = 'pan-x pan-y pinch-zoom';
     const p = pagePoint(e);
     if (pointer.moved) return;
+    if (dom.editText && !dom.inlineEditorWrap?.hidden) {
+      try { dom.editText.focus({ preventScroll: true }); } catch { dom.editText.focus(); }
+    }
     if (pointer.count >= 3) {
       cancelWordOpen();
+      if (selectParagraphAt(p.x, p.y) && dom.editText) {
+        try { dom.editText.focus({ preventScroll: true }); } catch { dom.editText.focus(); }
+      }
       if (selectParagraphAt(p.x, p.y)) openSelectionEditor();
       return;
     }
