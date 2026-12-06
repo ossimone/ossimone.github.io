@@ -931,7 +931,16 @@ function openFloatingEditor(t) {
   // textarea'ı canvas üstünde konumlandır
   const wrap = dom.inlineEditorWrap;
   const ta = dom.editText;
-  if (wrap) wrap.hidden = false;
+  if (wrap) {
+    wrap.hidden = false;
+    wrap.style.pointerEvents = 'auto';
+  }
+  if (ta) {
+    ta.disabled = false;
+    ta.readOnly = false;
+    ta.style.pointerEvents = 'auto';
+    try { ta.focus({ preventScroll: true }); } catch { ta.focus(); }
+  }
   ta.classList.add('inline-editor');
   ta.style.left = boxRect[0] + 'px';
   ta.style.top = boxRect[1] + 'px';
