@@ -905,12 +905,19 @@ export async function openTextEditor(box, pdfPoint, selection = null) {
   const snapshotOps = structuredClone(entry.textOps);
   state.editTarget.snapshotOps = snapshotOps;
   openFloatingEditor(state.editTarget);
-  setTimeout(() => { dom.editText.focus(); dom.editText.select(); }, 40);
+  try { dom.editText.focus({ preventScroll: true }); } catch { dom.editText.focus(); }
+  setTimeout(() => {
+    try { dom.editText.focus({ preventScroll: true }); } catch { dom.editText.focus(); }
+    dom.editText.select();
+  }, 50);
   return true;
 }
 
 function openFloatingEditor(t) {
-  // inline editor: textarea'yı canvas üzerinde absolut konumla, modal'ı floating yap
+  // Sade inline editor: ek pencere/menü/boyut kutusu açmadan doğrudan metin alanına odaklan
+  const morePanel = document.getElementById('teMore');
+  if (morePanel) morePanel.hidden = true;
+  if (dom.editModal) dom.editModal.hidden = true;
   const viewRot = view.viewport ? view.viewport.rotation : 0;
   const userDir = t.textDir || 0;
   const cssAngle = (viewRot + (360 - (userDir || 0))) % 360;
@@ -1283,7 +1290,7 @@ function layoutTextOp(t, text, color, runs, needsEmbToast) {
   const userDir = t.textDir || 0;
   const cssAngle = (viewRot + (360 - (userDir || 0))) % 360;
   const availW = Math.max(4, availableWidth(t));
-  let fontSize = binaryFitShrink(runs, text, t.baseFontSize, availW);
+  let fontSize = Math.max(2, t.baseFontSize || 12);
   let lines = wrapText(text, runs || [], fontSize, availW);
   if (!String(text).includes('\n') && lines.length > 1) {
     const singleLineShrink = binaryFitShrink(

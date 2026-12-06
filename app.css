@@ -408,3 +408,10 @@ btn:focus-visible{outline:2px solid var(--accent);outline-offset:2}
   .modal:not(.floating){padding:12px}
   #modalHelp .modal-card{max-height:82dvh}
 }
+
+/* Mobil pinch-zoom ve serbest metin seçimi */
+#viewerWrap, #pageContainer, .page-wrap, canvas {
+  touch-action: pan-x pan-y pinch-zoom !important;
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
