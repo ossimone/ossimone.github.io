@@ -136,12 +136,16 @@ export async function buildPdf() {
         if (!Array.isArray(op.rect) || op.rect.length < 4) continue;
         const [x0, y0, x1, y1] = op.rect;
         const bg = Array.isArray(op.bg) && op.bg.length >= 3 ? op.bg : [255, 255, 255];
+        const rawH = Math.max(0.2, Math.abs(y1 - y0));
+        const maxH = Math.max(1, (op.fontSize || 10) * 1.18);
+        const h = Math.min(rawH, maxH);
+        const bottomY = Math.min(y0, y1) + Math.max(0, (rawH - h) * 0.5);
         try {
           page.drawRectangle({
             x: Math.min(x0, x1),
-            y: Math.min(y0, y1),
+            y: bottomY,
             width: Math.max(0.2, Math.abs(x1 - x0)),
-            height: Math.max(0.2, Math.abs(y1 - y0)),
+            height: h,
             color: rgb(bg[0] / 255, bg[1] / 255, bg[2] / 255),
             borderWidth: 0,
           });
@@ -184,7 +188,8 @@ export async function buildPdf() {
               try {
                 page.drawText(runText, runOpts);
               } catch {
-                const fbFont = await outFont(run.bold ? 'sys:sans-bold' : 'sys:dejavu', entry) || await outFont('sys:sans', entry);
+                const fbKey1 = run.bold ? (run.cat === 'serif' ? 'sys:serif-bold' : run.cat === 'mono' ? 'sys:mono-bold' : 'sys:sans-bold') : 'sys:dejavu';
+                const fbFont = await outFont(fbKey1, entry) || await outFont(run.bold ? 'sys:sans-bold' : 'sys:sans', entry);
                 if (fbFont) {
                   drawnFont = fbFont;
                   page.drawText(runText, { ...runOpts, font: fbFont });
@@ -219,7 +224,8 @@ export async function buildPdf() {
           try {
             page.drawText(textOut, opts);
           } catch {
-            const fbFont = await outFont(op.bold ? 'sys:sans-bold' : 'sys:dejavu', entry) || await outFont('sys:sans', entry);
+            const fbKey2 = op.bold ? ((op.fontKey && /serif/i.test(op.fontKey)) ? 'sys:serif-bold' : (op.fontKey && /mono/i.test(op.fontKey)) ? 'sys:mono-bold' : 'sys:sans-bold') : 'sys:dejavu';
+            const fbFont = await outFont(fbKey2, entry) || await outFont(op.bold ? 'sys:sans-bold' : 'sys:sans', entry);
             if (!fbFont) throw new Error('Yedek yazı tipi bulunamadı');
             page.drawText(textOut, { ...opts, font: fbFont });
           }
