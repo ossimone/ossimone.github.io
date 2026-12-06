@@ -434,10 +434,7 @@ function rebuildLiveOp() {
         }
         if (!resolved) return null;
         if (resolved.embedded && resolved.fk && missingChars(resolved.fk, st0.text).length) {
-          const fb = sysFallbackFor(resolved.embedded);
-          const fbRes = cache.get(fb);
-          if (!fbRes) return null;
-          key = fb; resolved = fbRes; needsEmbToast = true;
+          needsEmbToast = true;
         }
         runs.push({ text: st0.text, fontKey: key, bold: !!resolved.bold, italic: !!resolved.italic, cat: resolved.cat || st0.cat, fontCss: resolved.css, fk: resolved.fk });
       }
@@ -448,10 +445,7 @@ function rebuildLiveOp() {
     let resolved = cache.get(key);
     if (!resolved) return null;
     if (key.startsWith('emb:') && resolved.fk && missingChars(resolved.fk, text).length) {
-      const fb = sysFallbackFor(resolved.embedded || { cat: resolved.cat, bold: resolved.bold, italic: resolved.italic });
-      const fbRes = cache.get(fb);
-      if (!fbRes) return null;
-      key = fb; resolved = fbRes;
+      needsEmbToast = true;
     }
     const embEntry = key.startsWith('emb:') ? t.fonts.find(x => x.resName === key.slice(4)) : null;
     const sysMeta = SYS_FONTS[key];
@@ -1195,7 +1189,7 @@ async function applyEditLegacy(coverOnly) {
   const entry = t.entry;
   const text = coverOnly ? '' : dom.editText.value;
   const color = hexToRgb(dom.editColor.value);
-  let key = dom.editFont.value;
+  let key = dom.editFont.value || t.defaultKey;
 
   let resolved;
   try {
@@ -1204,16 +1198,6 @@ async function applyEditLegacy(coverOnly) {
     console.warn(err);
     resolved = await getSysFont('sys:sans');
     key = 'sys:sans';
-  }
-
-  // gömülü alt küme yeni karakterleri içermiyorsa yakın yazı tipine geç
-  if (!coverOnly && key.startsWith('emb:')) {
-    const emb = resolved.embedded;
-    if (emb && emb.fk && missingChars(emb.fk, text).length) {
-      key = sysFallbackFor(emb);
-      resolved = await getSysFont(key);
-      toast('Gömülü alt kümede eksik karakterler vardı, yakın yazı tipi kullanıldı.');
-    }
   }
 
   const embEntry = key.startsWith('emb:') ? t.fonts.find(x => x.resName === key.slice(4)) : null;
