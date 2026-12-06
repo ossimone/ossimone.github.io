@@ -419,7 +419,7 @@ function rebuildLiveOp() {
   const cache = t.fontCache;
   let runs = null;
   let needsEmbToast = false;
-  const useRuns = !text.includes('\n') && t.runsSource && dom.editFont.value === t.defaultKey;
+  const useRuns = false;
   if (useRuns) {
     const defaultStyle = { fontKey: null, bold: t.want.bold, italic: t.want.italic, cat: t.want.category };
     const built = buildRunsFor(text, t.runsSource, defaultStyle);
