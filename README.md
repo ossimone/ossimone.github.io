@@ -23,7 +23,7 @@ https://ossimone.github.io/
 ```
 python3 -m http.server 8765
 ```
-Ardından http://localhost:8765 adresini açın.
+Ardından https://ossimone.github.io/ adresini açın.
 
 ## Teknolojiler
 PDF.js, pdf-lib, fontkit, saf JavaScript (build adımı yok).
